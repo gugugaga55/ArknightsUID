@@ -8,7 +8,26 @@ GsCore 明日方舟插件，支持自有森空岛登录（凭据/扫码），也
 
 ```bash
 cd gsuid_core/gsuid_core/plugins
+# 国内服务器：CNB 镜像，与 GitHub 同步（issue / PR 仍走 GitHub）
+git clone https://cnb.cool/gugugaga55/ArknightsUID.git
+# 或 GitHub 源
 git clone https://github.com/gugugaga55/ArknightsUID.git
+```
+
+**安装与更新都不要走 core 里名字同为「ArknightsUID」的入口。** 插件商店中的 ArknightsUID 与 core 内置镜像源下的 `gscore-mirror/ArknightsUID` 都是另一个同名项目（[baiqwerdvd/ArknightsUID](https://github.com/baiqwerdvd/ArknightsUID)，原版插件），不是本插件：
+
+- `core安装插件 ArknightsUID` 装到的是原版。请用上面的 `git clone`；网页控制台按 git URL 安装也可以，但前提是 core 镜像源保持默认的 GitHub（`core设置镜像 github`）——镜像模式下它只按仓库名取包，取到的仍是原版。
+- `core应用镜像` 与网页控制台的镜像切换会把本插件的更新源改到原版仓库（任何模式，包括恢复 GitHub），因为 core 按目录名到插件商店查原始地址。此后 `core更新插件` 会因两边历史无关而失败，网页控制台的「强制更新」更会把插件目录直接替换成原版代码。其他插件需要 core 镜像时，执行后请单独把本插件改回来（见[更新源切换](#更新源切换)）。
+
+### 更新源切换
+
+更新（`core更新插件 ArknightsUID`、每日自动更新）走插件目录自己的 `origin`，从哪个地址克隆，之后就从哪里更新。已从 GitHub 安装的部署可以随时切换：
+
+```bash
+# 切到 CNB 镜像
+git -C gsuid_core/gsuid_core/plugins/ArknightsUID remote set-url origin https://cnb.cool/gugugaga55/ArknightsUID.git
+# 切回 GitHub
+git -C gsuid_core/gsuid_core/plugins/ArknightsUID remote set-url origin https://github.com/gugugaga55/ArknightsUID.git
 ```
 
 渲染引擎二选一（详见下文[渲染引擎](#渲染引擎)）：

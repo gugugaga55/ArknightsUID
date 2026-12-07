@@ -1,0 +1,114 @@
+# GitHub → CNB 镜像同步（供国内服务器 clone / git pull）。
+#
+# CNB 没有原生的 GitHub 镜像仓库，需要在 GitHub 侧每次 push 后主动推送
+# （官方 git-sync 插件文档的首选写法）。GitHub 仍是唯一事实源：这里只读
+# GitHub、只写 CNB 上的镜像仓库。
+#
+# 一次性配置（仓库 Settings → Secrets and variables → Actions）：
+#   Secrets   → CNB_TOKEN：CNB 访问令牌（https://cnb.cool/profile/token），
+#                          需含镜像仓库的代码读写权限（repo-code:rw）
+#   Variables → CNB_REPO ：镜像仓库路径，即 gugugaga55/ArknightsUID
+# 命令行等价：
+#   gh secret set CNB_TOKEN
+#   gh variable set CNB_REPO --body "gugugaga55/ArknightsUID"
+# 两项任一未配置时只发出警告并跳过，不判失败。
+#
+# 同步口径：分支与标签全量镜像，含删除；不带 PR 等隐藏 ref。仓库内没有
+# .cnb.yml，CNB 侧不会因这些推送触发流水线。
+name: Mirror to CNB
+
+on:
+  push:
+  delete:
+  workflow_dispatch:
+
+# 同一时刻只跑一个同步，后来的排队而不是取消，避免两次推送互相覆盖
+concurrency:
+  group: mirror-to-cnb
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    name: Push branches and tags to cnb.cool
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check configuration
+        id: config
+        shell: bash
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ${{ vars.CNB_REPO }}
+        run: |
+          if [ -z "$CNB_REPO" ] || [ -z "$CNB_TOKEN" ]; then
+            echo "::warning::未配置 CNB_REPO 或 CNB_TOKEN，已跳过同步；配置方法见本文件顶部注释"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mirror to CNB
+        if: steps.config.outputs.enabled == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          SOURCE_URL: https://github.com/${{ github.repository }}.git
+          MIRROR_URL: https://cnb.cool/${{ vars.CNB_REPO }}.git
+        run: |
+          set -euo pipefail
+          export LC_ALL=C GIT_TERMINAL_PROMPT=0
+
+          # 两套凭据只经 askpass 交给 git：不进命令行参数、不写 git config、不入日志。
+          # git 的提示语形如「Username for 'https://github.com': 」，先类型后主机
+          ASKPASS="$RUNNER_TEMP/git-askpass.sh"
+          cat > "$ASKPASS" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *sername*"github.com"*) echo "x-access-token" ;;
+            *assword*"github.com"*) echo "$GH_TOKEN" ;;
+            *sername*"cnb.cool"*) echo "cnb" ;;
+            *assword*"cnb.cool"*) echo "$CNB_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+          chmod 700 "$ASKPASS"
+          export GIT_ASKPASS="$ASKPASS"
+
+          # 裸仓库只收分支与标签，保证推到镜像的 ref 与 GitHub 一一对应
+          mirror="$(mktemp -d "$RUNNER_TEMP/mirror.XXXXXX")"
+          git init --quiet --bare "$mirror"
+          git -C "$mirror" fetch --quiet "$SOURCE_URL" \
+            '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
+          git -C "$mirror" push --porcelain --force --prune "$MIRROR_URL" \
+            'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+
+      - name: Verify mirror
+        if: steps.config.outputs.enabled == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          SOURCE_URL: https://github.com/${{ github.repository }}.git
+          MIRROR_URL: https://cnb.cool/${{ vars.CNB_REPO }}.git
+        run: |
+          set -euo pipefail
+          export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$RUNNER_TEMP/git-askpass.sh"
+
+          github_refs="$(git ls-remote "$SOURCE_URL" 'refs/heads/*' 'refs/tags/*' | sort)"
+          cnb_refs="$(git ls-remote "$MIRROR_URL" 'refs/heads/*' 'refs/tags/*' | sort)"
+          github_branch="$(git ls-remote --symref "$SOURCE_URL" HEAD | awk '$1 == "ref:" {print $2}')"
+          cnb_branch="$(git ls-remote --symref "$MIRROR_URL" HEAD | awk '$1 == "ref:" {print $2}')"
+
+          if [ "$github_refs" != "$cnb_refs" ]; then
+            echo "::error::CNB 镜像的分支/标签与 GitHub 不一致"
+            diff <(printf '%s\n' "$github_refs") <(printf '%s\n' "$cnb_refs") || true
+            exit 1
+          fi
+          if [ "$github_branch" != "$cnb_branch" ]; then
+            echo "::error::CNB 镜像的默认分支（${cnb_branch:-未解析}）与 GitHub（${github_branch:-未解析}）不一致；请在 CNB 仓库设置中把默认分支改为 ${github_branch#refs/heads/}"
+            exit 1
+          fi
+          echo "CNB 镜像与 GitHub 一致：$(printf '%s\n' "$cnb_refs" | grep -c .) 个分支/标签，默认分支 ${cnb_branch#refs/heads/}"
